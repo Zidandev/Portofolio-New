@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 
 interface ParallaxBackdropProps {
   isHorror: boolean;
@@ -50,53 +50,107 @@ function drawRumputCell(
 
 export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const halftoneRef = useRef<HTMLDivElement | null>(null);
+  const orb1Ref = useRef<HTMLDivElement | null>(null);
+  const orb2Ref = useRef<HTMLDivElement | null>(null);
+  const shipRef = useRef<HTMLDivElement | null>(null);
+  const morseLedRef = useRef<SVGCircleElement | null>(null);
+
   const pendingPulseRef = useRef<PulseTransmission | null>(null);
   const lastInjectedSlotRef = useRef<number>(-1);
 
-  const [scrollY, setScrollY] = useState(0);
-  const [pointer, setPointer] = useState({ x: 0, y: 0 });
-  const [shipPose, setShipPose] = useState({
-    x: 78,
-    y: 22,
-    rotate: -28,
-    scale: 1,
-  });
-  const [morseLedOn, setMorseLedOn] = useState(false);
-
-  // Parallax mouse & scroll tracking
+  // Direct-DOM parallax tracking (zero React re-renders on scroll/mouse, disabled pointer tracking on touch)
   useEffect(() => {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) return;
 
+    const finePointer = window.matchMedia('(pointer: fine)').matches;
+    let scrollY = window.scrollY;
+    let pointerX = 0;
+    let pointerY = 0;
     let rafId = 0;
+
+    const commitTransforms = () => {
+      rafId = 0;
+      if (halftoneRef.current) {
+        halftoneRef.current.style.transform = `translate3d(${pointerX * -8}px, ${scrollY * -0.04}px, 0)`;
+      }
+      if (orb1Ref.current) {
+        orb1Ref.current.style.transform = `translate3d(${pointerX * -14}px, ${scrollY * -0.08 + pointerY * -10}px, 0)`;
+      }
+      if (orb2Ref.current) {
+        orb2Ref.current.style.transform = `translate3d(${pointerX * 20}px, ${scrollY * -0.14 + pointerY * 14}px, 0)`;
+      }
+    };
+
+    const scheduleUpdate = () => {
+      if (!rafId && !document.hidden) {
+        rafId = window.requestAnimationFrame(commitTransforms);
+      }
+    };
+
     const onScroll = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        setScrollY(window.scrollY);
-      });
+      scrollY = window.scrollY;
+      scheduleUpdate();
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const nx = (e.clientX / window.innerWidth - 0.5) * 2;
-      const ny = (e.clientY / window.innerHeight - 0.5) * 2;
-      setPointer({ x: nx, y: ny });
+      pointerX = (e.clientX / window.innerWidth - 0.5) * 2;
+      pointerY = (e.clientY / window.innerHeight - 0.5) * 2;
+      scheduleUpdate();
     };
 
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    if (finePointer) {
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+    }
+
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('pointermove', onPointerMove);
+      if (finePointer) {
+        window.removeEventListener('pointermove', onPointerMove);
+      }
     };
   }, []);
 
-  // Poll server-paced cryptic stream and pass into Matrix queue (zero hints stored in DOM or client source!)
+  // Poll server-paced cryptic stream & pause completely when tab is hidden
   useEffect(() => {
     let active = true;
+    let pollInterval = 0;
     let blinkTimer = 0;
 
+    const applyMorseLed = (lit: boolean) => {
+      const led = morseLedRef.current;
+      if (!led) return;
+      led.setAttribute('r', lit ? '3.4' : '1.8');
+      led.setAttribute('fill', lit ? '#ffffff' : isHorror ? '#ef4444' : '#f5c451');
+      led.setAttribute('opacity', lit ? '1' : '0.65');
+    };
+
+    const stopBlink = () => {
+      if (blinkTimer) {
+        window.clearInterval(blinkTimer);
+        blinkTimer = 0;
+      }
+      applyMorseLed(false);
+    };
+
+    const startBlink = (tokens: string[]) => {
+      stopBlink();
+      if (document.hidden) return;
+      let i = 0;
+      const flat = tokens.join('');
+      blinkTimer = window.setInterval(() => {
+        if (document.hidden) return;
+        const ch = flat[i % Math.max(1, flat.length)];
+        applyMorseLed(ch === '-' || (ch === '.' && i % 2 === 0));
+        i += 1;
+      }, 220);
+    };
+
     async function fetchPulse() {
+      if (document.hidden || !active) return;
       try {
         const res = await fetch(`/api/abyss/pulse?mode=${isHorror ? 'horror' : 'normal'}`, {
           cache: 'no-store',
@@ -106,36 +160,53 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
         if (!active || !Array.isArray(data?.tokens) || data.tokens.length === 0) return;
         pendingPulseRef.current = data;
 
-        window.clearInterval(blinkTimer);
         if (data.kind === 'morse') {
-          let i = 0;
-          const flat = data.tokens.join('');
-          blinkTimer = window.setInterval(() => {
-            const ch = flat[i % Math.max(1, flat.length)];
-            setMorseLedOn(ch === '-' || (ch === '.' && i % 2 === 0));
-            i += 1;
-          }, 220);
+          startBlink(data.tokens);
         } else {
-          setMorseLedOn(false);
+          stopBlink();
         }
       } catch {
         // ignore transient network errors
       }
     }
 
-    void fetchPulse();
-    const interval = window.setInterval(() => {
+    const startPolling = () => {
+      if (pollInterval) window.clearInterval(pollInterval);
+      if (document.hidden) return;
       void fetchPulse();
-    }, 7500);
+      pollInterval = window.setInterval(() => {
+        void fetchPulse();
+      }, 7500);
+    };
+
+    const stopPolling = () => {
+      if (pollInterval) {
+        window.clearInterval(pollInterval);
+        pollInterval = 0;
+      }
+      stopBlink();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        startPolling();
+      }
+    };
+
+    applyMorseLed(false);
+    startPolling();
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       active = false;
-      window.clearInterval(blinkTimer);
-      window.clearInterval(interval);
+      stopPolling();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isHorror]);
 
-  // Crisp discrete-row Kanji Matrix rain with smooth fading trails + disguised in-stream puzzle carriers
+  // Crisp discrete-row Kanji Matrix rain with visibility pause, capped DPR, and font caching
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -172,9 +243,9 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
     let columns: ColumnState[] = [];
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const w = window.innerWidth;
       const h = window.innerHeight;
+      const dpr = w < 768 ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
       canvas.style.width = `${w}px`;
@@ -197,6 +268,10 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
     window.addEventListener('resize', resize);
 
     const drawFrame = (time: number) => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
       if (!reducedMotion) {
         rafId = requestAnimationFrame(drawFrame);
       }
@@ -212,7 +287,6 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      // Inject a new server cryptic stream cleanly into a dormant/resetting column so it blends naturally
       const queued = pendingPulseRef.current;
       if (queued && queued.slot !== lastInjectedSlotRef.current && columns.length > 0) {
         const candidates = columns.filter((c) => !c.carrier && (!c.active || c.yFloat < 2));
@@ -222,7 +296,7 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
           picked.active = true;
           picked.yFloat = -1;
           picked.lastRow = -2;
-          picked.speed = queued.kind === 'whisper' ? 0.11 : 0.125; // Slow enough to decipher by a keen eye, fast enough to feel natural
+          picked.speed = queued.kind === 'whisper' ? 0.11 : 0.125;
           picked.trail = [];
           picked.carrier = {
             kind: queued.kind,
@@ -232,6 +306,8 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
           lastInjectedSlotRef.current = queued.slot;
         }
       }
+
+      let lastFont = '';
 
       for (let i = 0; i < columns.length; i++) {
         const col = columns[i];
@@ -293,7 +369,6 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
         const limit =
           col.carrier !== null || col.trail.some((c) => c.kind !== 'kanji') ? 34 : TRAIL_LEN;
 
-        // Draw crisp trail cells with zero character overlap
         for (let t = 0; t < col.trail.length; t++) {
           const cell = col.trail[t];
           const py = cell.row * CELL_H;
@@ -302,7 +377,6 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
           const fade = Math.max(0, 1 - t / limit);
           const isHead = t === 0;
 
-          // Disguised cryptic cells match the exact palette with subtle head prominence
           const alpha = isHead
             ? cell.kind === 'kanji'
               ? 0.72
@@ -319,16 +393,19 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
 
           if (cell.kind === 'rumput') {
             drawRumputCell(ctx, cell.token, centerX, py, CELL_H, color);
-          } else if (cell.kind === 'morse' || cell.kind === 'binary') {
-            ctx.font = `600 9.5px "JetBrains Mono", monospace`;
-            ctx.fillStyle = color;
-            ctx.fillText(cell.token, centerX, py + CELL_H * 0.5);
-          } else if (cell.kind === 'whisper') {
-            ctx.font = `600 13px "JetBrains Mono", "Noto Serif JP", monospace`;
-            ctx.fillStyle = color;
-            ctx.fillText(cell.token, centerX, py + CELL_H * 0.5);
           } else {
-            ctx.font = `500 15px "Noto Serif JP", monospace`;
+            let fontSpec: string;
+            if (cell.kind === 'morse' || cell.kind === 'binary') {
+              fontSpec = '600 9.5px "JetBrains Mono", monospace';
+            } else if (cell.kind === 'whisper') {
+              fontSpec = '600 13px "JetBrains Mono", "Noto Serif JP", monospace';
+            } else {
+              fontSpec = '500 15px "Noto Serif JP", monospace';
+            }
+            if (fontSpec !== lastFont) {
+              ctx.font = fontSpec;
+              lastFont = fontSpec;
+            }
             ctx.fillStyle = color;
             ctx.fillText(cell.token, centerX, py + CELL_H * 0.5);
           }
@@ -344,49 +421,84 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
       }
     };
 
-    if (reducedMotion) {
-      drawFrame(100);
-    } else {
-      rafId = requestAnimationFrame(drawFrame);
-    }
+    const startLoop = () => {
+      if (reducedMotion) {
+        drawFrame(100);
+      } else if (!rafId && !document.hidden) {
+        lastFrameTime = 0;
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else {
+        startLoop();
+      }
+    };
+
+    startLoop();
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isHorror]);
 
-  // Autonomous Spaceship SVG curved wandering flight
+  // Autonomous Spaceship SVG curved wandering flight (direct DOM mutation + hidden pause)
   useEffect(() => {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) return;
 
     let prevX = 78;
     let prevY = 22;
+    let timer = 0;
 
-    const timer = window.setInterval(() => {
+    const stepShip = () => {
+      if (document.hidden || !shipRef.current) return;
       const nextX = 10 + Math.random() * 80;
       const nextY = 12 + Math.random() * 72;
       const dx = nextX - prevX;
       const dy = nextY - prevY;
       const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+      const scale = 0.88 + Math.random() * 0.28;
       prevX = nextX;
       prevY = nextY;
 
-      setShipPose({
-        x: nextX,
-        y: nextY,
-        rotate: angleDeg,
-        scale: 0.88 + Math.random() * 0.28,
-      });
-    }, 6400);
+      shipRef.current.style.transform = `translate3d(${nextX}vw, ${nextY}vh, 0) rotate(${angleDeg}deg) scale(${scale})`;
+    };
 
-    return () => window.clearInterval(timer);
+    const startTimer = () => {
+      if (timer) window.clearInterval(timer);
+      if (document.hidden) return;
+      timer = window.setInterval(stepShip, 6400);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (timer) {
+          window.clearInterval(timer);
+          timer = 0;
+        }
+      } else {
+        startTimer();
+      }
+    };
+
+    startTimer();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      if (timer) window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
-
-  const layer1Transform = `translate3d(${pointer.x * -14}px, ${scrollY * -0.08 + pointer.y * -10}px, 0)`;
-  const layer2Transform = `translate3d(${pointer.x * 20}px, ${scrollY * -0.14 + pointer.y * 14}px, 0)`;
-  const layer3Transform = `translate3d(${pointer.x * -8}px, ${scrollY * -0.04}px, 0)`;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
@@ -395,29 +507,32 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
 
       {/* Manga halftone dot matrix layer */}
       <div
-        className="absolute inset-0 manga-halftone opacity-35 transition-opacity duration-500"
-        style={{ transform: layer3Transform }}
+        ref={halftoneRef}
+        className="absolute inset-0 manga-halftone opacity-35 transition-opacity duration-500 will-change-transform"
+        style={{ transform: 'translate3d(0px, 0px, 0)' }}
       />
 
-      {/* Primary liquid refraction glow (blonde amber gold vs blood crimson) */}
+      {/* Primary liquid refraction glow (soft multi-stop radial gradient, zero CSS blur filter cost) */}
       <div
-        className="absolute -top-32 -left-24 h-[520px] w-[520px] rounded-full blur-[120px] transition-colors duration-700"
+        ref={orb1Ref}
+        className="absolute -top-36 -left-28 h-[580px] w-[580px] rounded-full transition-colors duration-700 will-change-transform"
         style={{
-          transform: layer1Transform,
+          transform: 'translate3d(0px, 0px, 0)',
           background: isHorror
-            ? 'radial-gradient(circle, rgba(185, 28, 28, 0.36) 0%, rgba(80, 10, 12, 0.08) 65%, transparent 100%)'
-            : 'radial-gradient(circle, rgba(245, 196, 81, 0.18) 0%, rgba(217, 155, 38, 0.05) 65%, transparent 100%)',
+            ? 'radial-gradient(circle, rgba(185, 28, 28, 0.34) 0%, rgba(140, 20, 22, 0.16) 35%, rgba(80, 10, 12, 0.05) 68%, transparent 100%)'
+            : 'radial-gradient(circle, rgba(245, 196, 81, 0.16) 0%, rgba(232, 178, 60, 0.08) 35%, rgba(217, 155, 38, 0.025) 68%, transparent 100%)',
         }}
       />
 
       {/* Secondary parallax liquid refraction orb */}
       <div
-        className="absolute top-[38%] -right-28 h-[460px] w-[460px] rounded-full blur-[130px] transition-colors duration-700"
+        ref={orb2Ref}
+        className="absolute top-[36%] -right-32 h-[520px] w-[520px] rounded-full transition-colors duration-700 will-change-transform"
         style={{
-          transform: layer2Transform,
+          transform: 'translate3d(0px, 0px, 0)',
           background: isHorror
-            ? 'radial-gradient(circle, rgba(127, 29, 29, 0.4) 0%, rgba(20, 4, 6, 0.05) 70%, transparent 100%)'
-            : 'radial-gradient(circle, rgba(255, 226, 138, 0.13) 0%, rgba(245, 196, 81, 0.04) 70%, transparent 100%)',
+            ? 'radial-gradient(circle, rgba(127, 29, 29, 0.36) 0%, rgba(90, 14, 16, 0.16) 35%, rgba(20, 4, 6, 0.04) 68%, transparent 100%)'
+            : 'radial-gradient(circle, rgba(255, 226, 138, 0.12) 0%, rgba(245, 196, 81, 0.06) 35%, rgba(245, 196, 81, 0.02) 68%, transparent 100%)',
         }}
       />
 
@@ -435,9 +550,10 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
 
       {/* Flying Retro Spaceship SVG (nodding to Nexus Space Invader) */}
       <div
+        ref={shipRef}
         className="absolute top-0 left-0 will-change-transform"
         style={{
-          transform: `translate3d(${shipPose.x}vw, ${shipPose.y}vh, 0) rotate(${shipPose.rotate}deg) scale(${shipPose.scale})`,
+          transform: 'translate3d(78vw, 22vh, 0) rotate(-28deg) scale(1)',
           transition: 'transform 6.4s cubic-bezier(0.35, 0.05, 0.25, 1)',
         }}
       >
@@ -480,11 +596,12 @@ export const ParallaxBackdrop: React.FC<ParallaxBackdropProps> = ({ isHorror }) 
           />
           {/* Nose Beacon LED */}
           <circle
+            ref={morseLedRef}
             cx="27"
             cy="5"
-            r={morseLedOn ? '3.4' : '1.8'}
-            fill={morseLedOn ? '#ffffff' : isHorror ? '#ef4444' : '#f5c451'}
-            opacity={morseLedOn ? '1' : '0.65'}
+            r="1.8"
+            fill={isHorror ? '#ef4444' : '#f5c451'}
+            opacity="0.65"
           />
         </svg>
       </div>

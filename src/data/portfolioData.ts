@@ -1,3 +1,6 @@
+import previewMirukotoImg from '../assets/images/preview_mirukoto_web_1796428807001.jpg';
+import previewItchioImg from '../assets/images/preview_itchio_web_1796428809548.jpg';
+
 export interface ProjectItem {
   id: string;
   title: string;
@@ -137,7 +140,7 @@ export const PROJECTS: ProjectItem[] = [
     url: 'https://mirukoto-id.vercel.app/',
     liveFrameSrc: 'https://mirukoto-id.vercel.app/',
     ctaLabel: 'Buka MiruKoto',
-    image: '/src/assets/images/preview_mirukoto_web_1796428807001.jpg',
+    image: previewMirukotoImg,
     panelNumber: '第壱幕',
   },
   {
@@ -152,7 +155,7 @@ export const PROJECTS: ProjectItem[] = [
     url: 'https://zidandev.itch.io/',
     liveFrameSrc: '/api/preview/itchio',
     ctaLabel: 'Kunjungi Itch.io',
-    image: '/src/assets/images/preview_itchio_web_1796428809548.jpg',
+    image: previewItchioImg,
     panelNumber: '第弐幕',
   },
 ];

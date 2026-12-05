@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Nexus Space Invader — Java 25 WebAssembly Runner</title>
     <link rel="icon" href="data:," />
-    <script src="/space-shooter-bundle.js"></script>
+    <link rel="preconnect" href="https://cjrtnc.leaningtech.com" crossorigin />
+    <link rel="dns-prefetch" href="https://cjrtnc.leaningtech.com" />
     <style>
       * {
         box-sizing: border-box;
@@ -19,6 +20,8 @@
         height: 100%;
         width: 100%;
         overflow: hidden;
+        overscroll-behavior: none;
+        -webkit-tap-highlight-color: transparent;
       }
       .stage-wrap {
         position: relative;
@@ -29,18 +32,37 @@
         justify-content: center;
         overflow: hidden;
         background: radial-gradient(circle at center, rgba(245, 196, 81, 0.07) 0%, #070709 72%);
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
       }
       #cheerpj-stage {
         width: 612px;
         height: 772px;
         flex: 0 0 auto;
         transform-origin: center center;
+        transform: translate3d(0, 0, 0) scale(1);
+        will-change: transform;
+        backface-visibility: hidden;
+        contain: layout style size;
         position: relative;
         background: #050507;
         border: 1px solid rgba(245, 196, 81, 0.24);
-        border-radius: 10px;
-        overflow: hidden;
         touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+      }
+      #cheerpjDisplay,
+      #cheerpjDisplay .cjWindow,
+      #cheerpjDisplay canvas {
+        touch-action: none !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+      }
+      #cheerpjDisplay .cjBordered {
+        box-shadow: none !important;
       }
       .audio-unlock-btn {
         position: fixed;
@@ -55,10 +77,9 @@
         padding: 8px 14px;
         font-size: 12px;
         font-weight: 600;
-        background: rgba(12, 12, 16, 0.92);
+        background: rgba(12, 12, 16, 0.94);
         color: #ffe28a;
         cursor: pointer;
-        backdrop-filter: blur(8px);
       }
       .audio-unlock-btn.visible {
         display: inline-flex;
@@ -74,8 +95,7 @@
         gap: 14px;
         padding: 20px;
         text-align: center;
-        background: rgba(7, 7, 9, 0.94);
-        backdrop-filter: blur(12px);
+        background: rgba(7, 7, 9, 0.96);
       }
       .overlay.hidden {
         display: none;
@@ -269,28 +289,29 @@
       }
 
       // Report unscaled logical size for #cheerpjDisplay so CheerpJ X11 never clamps the 600x700 window on mobile/tablet
-      if (Element.prototype && typeof Element.prototype.getBoundingClientRect === 'function') {
-        const origGetBCR = Element.prototype.getBoundingClientRect;
+      const origGetBCR =
+        Element.prototype && typeof Element.prototype.getBoundingClientRect === 'function'
+          ? Element.prototype.getBoundingClientRect
+          : null;
+      if (origGetBCR) {
         Element.prototype.getBoundingClientRect = function () {
-          const rect = origGetBCR.call(this);
-          if (this.id === 'cheerpjDisplay') {
-            const w = this.offsetWidth || STAGE_W;
-            const h = this.offsetHeight || STAGE_H;
-            return {
-              x: rect.x,
-              y: rect.y,
-              left: rect.left,
-              top: rect.top,
-              right: rect.left + w,
-              bottom: rect.top + h,
-              width: w,
-              height: h,
-              toJSON() {
-                return this;
-              },
-            };
+          if (this.id !== 'cheerpjDisplay') {
+            return origGetBCR.call(this);
           }
-          return rect;
+          const rect = origGetBCR.call(this);
+          return {
+            x: rect.x,
+            y: rect.y,
+            left: rect.left,
+            top: rect.top,
+            right: rect.left + STAGE_W,
+            bottom: rect.top + STAGE_H,
+            width: STAGE_W,
+            height: STAGE_H,
+            toJSON() {
+              return this;
+            },
+          };
         };
       }
 
@@ -323,7 +344,11 @@
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
         if (!soundCtx) {
-          soundCtx = new AC();
+          try {
+            soundCtx = new AC({ latencyHint: 'playback' });
+          } catch {
+            soundCtx = new AC();
+          }
           soundGain = soundCtx.createGain();
           soundGain.gain.value = masterVolume;
           soundGain.connect(soundCtx.destination);
@@ -334,7 +359,7 @@
             refreshAudioPrompt();
           });
         }
-        if (soundCtx.state === 'suspended') {
+        if (soundCtx.state === 'suspended' && !document.hidden) {
           soundCtx.resume().then(refreshAudioPrompt).catch(() => {});
         }
         refreshAudioPrompt();
@@ -417,7 +442,7 @@
       }
 
       function tickBgmScheduler() {
-        if (!soundCtx || !soundGain || soundCtx.state !== 'running' || bgmState === 0) return;
+        if (document.hidden || !soundCtx || !soundGain || soundCtx.state !== 'running' || bgmState === 0) return;
         const bufs = ensureSfxBuffers();
         if (!bufs) return;
         const bank = bgmState === 1 ? bufs.menuNotes : bufs.gameNotes;
@@ -425,7 +450,7 @@
         if (nextBgmTime < now) {
           nextBgmTime = now;
         }
-        while (nextBgmTime < now + 0.22) {
+        while (nextBgmTime < now + 0.24) {
           const src = soundCtx.createBufferSource();
           src.buffer = bank[bgmStep % bank.length];
           src.connect(soundGain);
@@ -435,14 +460,41 @@
         }
       }
 
-      function startBgmScheduler() {
-        ensureSfxBuffers();
-        if (bgmTimer !== null) return;
-        nextBgmTime = soundCtx ? soundCtx.currentTime : 0;
-        bgmTimer = window.setInterval(tickBgmScheduler, 50);
+      function syncBgmTimer() {
+        const shouldRun = bgmState !== 0 && !document.hidden;
+        if (shouldRun && bgmTimer === null) {
+          nextBgmTime = soundCtx ? soundCtx.currentTime : 0;
+          bgmTimer = window.setInterval(tickBgmScheduler, 75);
+        } else if (!shouldRun && bgmTimer !== null) {
+          window.clearInterval(bgmTimer);
+          bgmTimer = null;
+        }
       }
 
-      ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach((evt) => {
+      function startBgmScheduler() {
+        ensureSfxBuffers();
+        syncBgmTimer();
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          syncBgmTimer();
+          if (soundCtx && soundCtx.state === 'running') {
+            soundCtx.suspend().catch(() => {});
+          }
+        } else {
+          if (soundCtx && soundCtx.state === 'suspended') {
+            soundCtx.resume().then(() => {
+              if (soundCtx) nextBgmTime = soundCtx.currentTime;
+              syncBgmTimer();
+            }).catch(() => {});
+          } else {
+            syncBgmTimer();
+          }
+        }
+      });
+
+      ['pointerdown', 'keydown'].forEach((evt) => {
         window.addEventListener(evt, () => ensureSoundAudio(), { capture: true, passive: true });
       });
       audioUnlockBtn.addEventListener('click', () => {
@@ -465,6 +517,7 @@
             if (soundCtx) {
               nextBgmTime = soundCtx.currentTime;
             }
+            syncBgmTimer();
           }
         },
         Java_com_zidandev_spaceshootergame_SoundManager_setMasterVolume: (_lib, v) => {
@@ -494,47 +547,142 @@
       };
 
       // =====================================================================
-      // Responsive viewport scaling across mobile, tablet, and desktop
+      // Responsive viewport scaling + cached rect & rAF-coalesced input
       // =====================================================================
       let currentScale = 1;
+      let cachedStageLeft = 0;
+      let cachedStageTop = 0;
+
+      function refreshStageRectCache() {
+        const r = origGetBCR ? origGetBCR.call(stage) : stage.getBoundingClientRect();
+        cachedStageLeft = r.left;
+        cachedStageTop = r.top;
+      }
+
       function fitStage() {
         const w = Math.max(200, stageWrap.clientWidth - 6);
         const h = Math.max(200, stageWrap.clientHeight - 6);
         currentScale = Math.min(w / STAGE_W, h / STAGE_H);
-        stage.style.transform = 'scale(' + currentScale + ')';
+        stage.style.transform = 'translate3d(0, 0, 0) scale(' + currentScale + ')';
+        refreshStageRectCache();
       }
 
-      window.addEventListener('resize', fitStage);
-      window.addEventListener('orientationchange', fitStage);
+      window.addEventListener('resize', fitStage, { passive: true });
+      window.addEventListener('orientationchange', fitStage, { passive: true });
       if ('ResizeObserver' in window) {
         new ResizeObserver(fitStage).observe(stageWrap);
       }
       fitStage();
 
-      // Scale pointer/mouse client coordinates 1:1 when CSS transform scale != 1 on mobile/tablet
+      let lastTouchTimestamp = 0;
+      let pendingMoveEvent = null;
+      let moveRafId = 0;
+
+      function dispatchRescaledInput(evtType, e, target) {
+        const unscaledX = cachedStageLeft + (e.clientX - cachedStageLeft) / currentScale;
+        const unscaledY = cachedStageTop + (e.clientY - cachedStageTop) / currentScale;
+
+        if (evtType.startsWith('pointer') && typeof PointerEvent === 'function') {
+          target.dispatchEvent(
+            new PointerEvent(evtType, {
+              bubbles: true,
+              cancelable: true,
+              clientX: unscaledX,
+              clientY: unscaledY,
+              screenX: e.screenX,
+              screenY: e.screenY,
+              button: e.button,
+              buttons: e.buttons,
+              pointerId: e.pointerId,
+              pointerType: e.pointerType,
+              isPrimary: e.isPrimary,
+            })
+          );
+        } else {
+          target.dispatchEvent(
+            new MouseEvent(evtType, {
+              bubbles: true,
+              cancelable: true,
+              clientX: unscaledX,
+              clientY: unscaledY,
+              screenX: e.screenX,
+              screenY: e.screenY,
+              button: e.button,
+              buttons: e.buttons,
+            })
+          );
+        }
+      }
+
+      // Coalesce high-rate mobile pointermove (120-240Hz) to 1 per frame & skip redundant compat mouse events
       ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup'].forEach((evtType) => {
         stage.addEventListener(
           evtType,
           (e) => {
             if (!e.isTrusted) return;
-            if (evtType === 'pointerdown') {
-              stage.focus({ preventScroll: true });
+
+            if (evtType.startsWith('pointer') && e.pointerType === 'touch') {
+              lastTouchTimestamp = performance.now();
+            } else if (evtType.startsWith('mouse') && performance.now() - lastTouchTimestamp < 450) {
+              e.stopPropagation();
+              return;
             }
-            if (Math.abs(currentScale - 1) < 0.005) return;
+
+            if (evtType === 'pointerdown' || evtType === 'mousedown') {
+              stage.focus({ preventScroll: true });
+              refreshStageRectCache();
+            }
+
+            if (Math.abs(currentScale - 1) < 0.005) {
+              if (evtType === 'pointermove' || evtType === 'mousemove') {
+                const target = e.target;
+                if (!(target instanceof Element)) return;
+                e.stopPropagation();
+                pendingMoveEvent = {
+                  evtType,
+                  target,
+                  e: {
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: e.clientX,
+                    clientY: e.clientY,
+                    screenX: e.screenX,
+                    screenY: e.screenY,
+                    button: e.button,
+                    buttons: e.buttons,
+                    pointerId: e.pointerId,
+                    pointerType: e.pointerType,
+                    isPrimary: e.isPrimary,
+                  },
+                };
+                if (!moveRafId) {
+                  moveRafId = window.requestAnimationFrame(() => {
+                    moveRafId = 0;
+                    const item = pendingMoveEvent;
+                    pendingMoveEvent = null;
+                    if (!item || !item.target.isConnected) return;
+                    if (item.evtType === 'pointermove' && typeof PointerEvent === 'function') {
+                      item.target.dispatchEvent(new PointerEvent('pointermove', item.e));
+                    } else {
+                      item.target.dispatchEvent(new MouseEvent(item.evtType, item.e));
+                    }
+                  });
+                }
+              }
+              return;
+            }
+
             const target = e.target;
             if (!(target instanceof Element)) return;
-            const r = target.getBoundingClientRect();
-            const unscaledX = r.left + (e.clientX - r.left) / currentScale;
-            const unscaledY = r.top + (e.clientY - r.top) / currentScale;
-
             e.stopPropagation();
-            if (evtType.startsWith('pointer') && typeof PointerEvent === 'function') {
-              target.dispatchEvent(
-                new PointerEvent(evtType, {
-                  bubbles: true,
-                  cancelable: true,
-                  clientX: unscaledX,
-                  clientY: unscaledY,
+
+            if (evtType === 'pointermove' || evtType === 'mousemove') {
+              pendingMoveEvent = {
+                evtType,
+                target,
+                e: {
+                  clientX: e.clientX,
+                  clientY: e.clientY,
                   screenX: e.screenX,
                   screenY: e.screenY,
                   button: e.button,
@@ -542,22 +690,22 @@
                   pointerId: e.pointerId,
                   pointerType: e.pointerType,
                   isPrimary: e.isPrimary,
-                })
-              );
-            } else {
-              target.dispatchEvent(
-                new MouseEvent(evtType, {
-                  bubbles: true,
-                  cancelable: true,
-                  clientX: unscaledX,
-                  clientY: unscaledY,
-                  screenX: e.screenX,
-                  screenY: e.screenY,
-                  button: e.button,
-                  buttons: e.buttons,
-                })
-              );
+                },
+              };
+              if (!moveRafId) {
+                moveRafId = window.requestAnimationFrame(() => {
+                  moveRafId = 0;
+                  const item = pendingMoveEvent;
+                  pendingMoveEvent = null;
+                  if (item && item.target.isConnected) {
+                    dispatchRescaledInput(item.evtType, item.e, item.target);
+                  }
+                });
+              }
+              return;
             }
+
+            dispatchRescaledInput(evtType, e, target);
           },
           true
         );
@@ -581,8 +729,11 @@
       }
 
       let rejectBootOnRuntimeError = null;
+      let restoreTelemetry = null;
       (function installTelemetry() {
         const origFetch = window.fetch;
+        const origOpen = XMLHttpRequest.prototype.open;
+
         if (typeof origFetch === 'function') {
           window.fetch = function (input) {
             const url = typeof input === 'string' ? input : input && input.url ? input.url : '';
@@ -595,30 +746,32 @@
           };
         }
 
-        const origOpen = XMLHttpRequest.prototype.open;
         XMLHttpRequest.prototype.open = function (_method, url) {
-          if (typeof url === 'string') {
-            if (url.includes('cj3n25.wasm')) {
-              setProgress(62, 'Mengunduh OpenJDK 25 native (3.2 MB)...');
-              this.addEventListener('progress', (ev) => {
-                if (ev.lengthComputable && ev.total > 0) {
-                  const pct = 62 + (ev.loaded / ev.total) * 26;
-                  const mb = (ev.loaded / (1024 * 1024)).toFixed(1);
-                  const tot = (ev.total / (1024 * 1024)).toFixed(1);
-                  setProgress(pct, 'Mengunduh cj3n25.wasm (' + mb + '/' + tot + ' MB)');
-                }
-              });
-              this.addEventListener('load', () => {
-                setProgress(90, 'OpenJDK 25 WASM siap...');
-              });
-              this.addEventListener('error', () => {
-                if (rejectBootOnRuntimeError) {
-                  rejectBootOnRuntimeError(new Error('Gagal mengunduh cj3n25.wasm dari CDN.'));
-                }
-              });
-            }
+          if (typeof url === 'string' && url.includes('cj3n25.wasm')) {
+            setProgress(62, 'Mengunduh OpenJDK 25 native (3.2 MB)...');
+            this.addEventListener('progress', (ev) => {
+              if (ev.lengthComputable && ev.total > 0) {
+                const pct = 62 + (ev.loaded / ev.total) * 26;
+                const mb = (ev.loaded / (1024 * 1024)).toFixed(1);
+                const tot = (ev.total / (1024 * 1024)).toFixed(1);
+                setProgress(pct, 'Mengunduh cj3n25.wasm (' + mb + '/' + tot + ' MB)');
+              }
+            });
+            this.addEventListener('load', () => {
+              setProgress(90, 'OpenJDK 25 WASM siap...');
+            });
+            this.addEventListener('error', () => {
+              if (rejectBootOnRuntimeError) {
+                rejectBootOnRuntimeError(new Error('Gagal mengunduh cj3n25.wasm dari CDN.'));
+              }
+            });
           }
           return origOpen.apply(this, arguments);
+        };
+
+        restoreTelemetry = () => {
+          if (typeof origFetch === 'function') window.fetch = origFetch;
+          XMLHttpRequest.prototype.open = origOpen;
         };
 
         window.addEventListener('error', (ev) => {
@@ -750,38 +903,6 @@
         return false;
       }
 
-      async function ensureJarBytes() {
-        const cached = await idbGetJar(cacheKey);
-        if (cached) {
-          setProgress(20, 'Memuat .jar dari cache lokal (' + (cached.byteLength / 1024).toFixed(1) + ' KB)');
-          return cached;
-        }
-
-        const embeddedB64 = window.__SPACE_SHOOTER_WEB_JAR_B64__ || parentProvidedB64;
-        if (typeof embeddedB64 === 'string' && embeddedB64.length > 1000) {
-          setProgress(12, 'Menyiapkan SpaceShooterGame (Java 25)...');
-          const bytes = decodeB64(embeddedB64);
-          if (bytes.byteLength >= 100 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
-            setProgress(18, 'Menyimpan .jar ke penyimpanan lokal browser...');
-            await idbPutJar(cacheKey, bytes);
-            setProgress(20, 'File .jar tersimpan di browser (' + (bytes.byteLength / 1024).toFixed(1) + ' KB)');
-            return bytes;
-          }
-        }
-
-        setProgress(10, 'Mengunduh file .jar...');
-        const res = await fetch(jarPath, { cache: 'no-store' });
-        if (!res.ok) throw new Error('Server status ' + res.status);
-        const buf = await res.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        if (bytes.byteLength < 100 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
-          throw new Error('File .jar tidak valid.');
-        }
-        await idbPutJar(cacheKey, bytes);
-        setProgress(20, 'File .jar tersimpan di browser (' + (bytes.byteLength / 1024).toFixed(1) + ' KB)');
-        return bytes;
-      }
-
       function loadScript(src, timeoutMs) {
         return new Promise((resolve, reject) => {
           const script = document.createElement('script');
@@ -802,6 +923,46 @@
           };
           document.head.appendChild(script);
         });
+      }
+
+      async function ensureJarBytes() {
+        const cached = await idbGetJar(cacheKey);
+        if (cached) {
+          setProgress(20, 'Memuat .jar dari cache lokal (' + (cached.byteLength / 1024).toFixed(1) + ' KB)');
+          return cached;
+        }
+
+        if (!window.__SPACE_SHOOTER_WEB_JAR_B64__ && !parentProvidedB64) {
+          try {
+            await loadScript('/space-shooter-bundle.js', 12000);
+          } catch {
+            // fallback to direct .jar fetch below
+          }
+        }
+
+        const embeddedB64 = window.__SPACE_SHOOTER_WEB_JAR_B64__ || parentProvidedB64;
+        if (typeof embeddedB64 === 'string' && embeddedB64.length > 1000) {
+          setProgress(12, 'Menyiapkan SpaceShooterGame (Java 25)...');
+          const bytes = decodeB64(embeddedB64);
+          if (bytes.byteLength >= 100 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
+            setProgress(18, 'Menyimpan .jar ke penyimpanan lokal browser...');
+            await idbPutJar(cacheKey, bytes);
+            setProgress(20, 'File .jar tersimpan di browser (' + (bytes.byteLength / 1024).toFixed(1) + ' KB)');
+            return bytes;
+          }
+        }
+
+        setProgress(10, 'Mengunduh file .jar...');
+        const res = await fetch(jarPath, { cache: 'force-cache' });
+        if (!res.ok) throw new Error('Server status ' + res.status);
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        if (bytes.byteLength < 100 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+          throw new Error('File .jar tidak valid.');
+        }
+        await idbPutJar(cacheKey, bytes);
+        setProgress(20, 'File .jar tersimpan di browser (' + (bytes.byteLength / 1024).toFixed(1) + ' KB)');
+        return bytes;
       }
 
       async function ensureCheerpJLoader() {
@@ -826,8 +987,7 @@
 
         try {
           setProgress(5, 'Menyiapkan penyimpanan lokal...');
-          const jarBytes = await ensureJarBytes();
-          await ensureCheerpJLoader();
+          const [jarBytes] = await Promise.all([ensureJarBytes(), ensureCheerpJLoader()]);
 
           if (typeof cheerpjInit !== 'function') {
             throw new Error('Loader CheerpJ 5.0 tidak tersedia.');
@@ -868,6 +1028,7 @@
 
           await Promise.race([initPromise, runtimeErrorPromise, timeoutPromise]);
           rejectBootOnRuntimeError = null;
+          if (restoreTelemetry) restoreTelemetry();
 
           setProgress(95, 'Membuka layar Nexus Space Invader...');
           cheerpjCreateDisplay(STAGE_W, STAGE_H, stage);

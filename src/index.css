@@ -164,6 +164,15 @@ html.horror-mode .liquid-glass-nav {
     0 16px 40px -10px rgba(153, 27, 27, 0.5);
 }
 
+@media (max-width: 767px) {
+  .liquid-glass,
+  .liquid-glass-accent,
+  .liquid-glass-nav {
+    backdrop-filter: blur(10px) saturate(130%);
+    -webkit-backdrop-filter: blur(10px) saturate(130%);
+  }
+}
+
 /* Manga Panel Framing & Halftone Dot Screentone */
 .manga-halftone {
   background-image: radial-gradient(rgba(245, 196, 81, 0.1) 1px, transparent 1px);

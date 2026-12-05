@@ -317,7 +317,7 @@ export async function proxyCheerpJAsset(
         headers: {
           'Content-Type': hit.contentType,
           'Accept-Ranges': 'bytes',
-          'Cache-Control': 'public, max-age=86400',
+          'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable',
           'Content-Length': String(hit.buf.byteLength),
         },
         body: method === 'HEAD' ? undefined : hit.buf,
@@ -339,7 +339,7 @@ export async function proxyCheerpJAsset(
   const headers: Record<string, string> = {
     'Content-Type': contentType,
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'public, max-age=86400',
+    'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable',
   };
 
   const contentRange = upstream.headers.get('content-range');

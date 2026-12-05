@@ -262,6 +262,7 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
                       src={project.liveFrameSrc}
                       displayUrl={project.url}
                       title={project.title}
+                      posterSrc={project.image}
                       aspectClass="aspect-[4/3] sm:aspect-[16/10]"
                       isHorror={isHorror}
                     />
@@ -483,6 +484,7 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
                 src={lightboxItem.liveFrameSrc}
                 displayUrl={lightboxItem.url}
                 title={lightboxItem.title}
+                posterSrc={lightboxItem.image}
                 aspectClass="aspect-[16/9]"
                 interactiveByDefault
                 isHorror={isHorror}

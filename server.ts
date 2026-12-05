@@ -84,15 +84,18 @@ async function startServer() {
       setHeaders: (res, filePath) => {
         if (filePath.endsWith('.jar')) {
           res.setHeader('Content-Type', 'application/java-archive');
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
       },
     })
   );
   app.get('/cheerpj-runner.html', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     res.sendFile(path.join(publicDir, 'cheerpj-runner.html'));
   });
   app.get('/space-shooter-bundle.js', (_req, res) => {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.sendFile(path.join(publicDir, 'space-shooter-bundle.js'));
   });
   app.get('/jar-cache-sw.js', (_req, res) => {
