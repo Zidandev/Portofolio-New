@@ -9,7 +9,7 @@
       "destination": "/api/cjrt?path=:path*"
     },
     {
-      "source": "/((?!api/|assets/|games/|src/assets/|cheerpj-runner\\.html|space-shooter-bundle\\.js|jar-cache-sw\\.js).*)",
+      "source": "/((?!api/|assets/|games/|src/assets/|cheerpj-runner\\.html|space-shooter-bundle\\.js|jar-cache-sw\\.js|cjrt-sw\\.js).*)",
       "destination": "/index.html"
     }
   ],
@@ -43,6 +43,15 @@
     },
     {
       "source": "/cheerpj-runner.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/cjrt-sw.js",
       "headers": [
         {
           "key": "Cache-Control",

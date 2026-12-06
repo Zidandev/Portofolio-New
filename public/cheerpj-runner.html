@@ -14,7 +14,7 @@
       html, body {
         margin: 0;
         padding: 0;
-        background: #070709;
+        background: #050507;
         color: #f6f3ea;
         font-family: system-ui, -apple-system, sans-serif;
         height: 100%;
@@ -31,7 +31,7 @@
         align-items: center;
         justify-content: center;
         overflow: hidden;
-        background: radial-gradient(circle at center, rgba(245, 196, 81, 0.07) 0%, #070709 72%);
+        background: #050507;
         touch-action: none;
         user-select: none;
         -webkit-user-select: none;
@@ -45,7 +45,7 @@
         transform: translate3d(0, 0, 0) scale(1);
         will-change: transform;
         backface-visibility: hidden;
-        contain: layout style size;
+        contain: strict;
         position: relative;
         background: #050507;
         border: 1px solid rgba(245, 196, 81, 0.24);
@@ -288,6 +288,26 @@
         };
       }
 
+      // Hint Chromium for low-latency desynchronized 2D canvas presentation when CheerpJ requests { alpha: false }
+      if (typeof HTMLCanvasElement !== 'undefined' && HTMLCanvasElement.prototype.getContext) {
+        const origGetContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+          if (type === '2d' && attrs && typeof attrs === 'object' && attrs.alpha === false) {
+            try {
+              const ctx = origGetContext.call(
+                this,
+                type,
+                Object.assign({}, attrs, { desynchronized: true })
+              );
+              if (ctx) return ctx;
+            } catch {
+              // fallback to standard options
+            }
+          }
+          return origGetContext.apply(this, arguments);
+        };
+      }
+
       // Report unscaled logical size for #cheerpjDisplay so CheerpJ X11 never clamps the 600x700 window on mobile/tablet
       const origGetBCR =
         Element.prototype && typeof Element.prototype.getBoundingClientRect === 'function'
@@ -450,7 +470,7 @@
         if (nextBgmTime < now) {
           nextBgmTime = now;
         }
-        while (nextBgmTime < now + 0.24) {
+        while (nextBgmTime < now + 0.45) {
           const src = soundCtx.createBufferSource();
           src.buffer = bank[bgmStep % bank.length];
           src.connect(soundGain);
@@ -464,7 +484,8 @@
         const shouldRun = bgmState !== 0 && !document.hidden;
         if (shouldRun && bgmTimer === null) {
           nextBgmTime = soundCtx ? soundCtx.currentTime : 0;
-          bgmTimer = window.setInterval(tickBgmScheduler, 75);
+          tickBgmScheduler();
+          bgmTimer = window.setInterval(tickBgmScheduler, 220);
         } else if (!shouldRun && bgmTimer !== null) {
           window.clearInterval(bgmTimer);
           bgmTimer = null;
@@ -494,12 +515,21 @@
         }
       });
 
-      ['pointerdown', 'keydown'].forEach((evt) => {
-        window.addEventListener(evt, () => ensureSoundAudio(), { capture: true, passive: true });
-      });
+      const onAudioUnlockEvent = () => {
+        const ctx = ensureSoundAudio();
+        if (ctx && ctx.state === 'running') {
+          window.removeEventListener('pointerdown', onAudioUnlockEvent, true);
+          window.removeEventListener('keydown', onAudioUnlockEvent, true);
+        }
+      };
+      window.addEventListener('pointerdown', onAudioUnlockEvent, { capture: true, passive: true });
+      window.addEventListener('keydown', onAudioUnlockEvent, { capture: true, passive: true });
+
       audioUnlockBtn.addEventListener('click', () => {
         ensureSoundAudio();
-        stage.focus({ preventScroll: true });
+        if (document.activeElement !== stage) {
+          stage.focus({ preventScroll: true });
+        }
       });
 
       const soundNatives = {
@@ -615,7 +645,7 @@
       }
 
       // Coalesce high-rate mobile pointermove (120-240Hz) to 1 per frame & skip redundant compat mouse events
-      ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup'].forEach((evtType) => {
+      ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup'].forEach((evtType) => {
         stage.addEventListener(
           evtType,
           (e) => {
@@ -629,8 +659,15 @@
             }
 
             if (evtType === 'pointerdown' || evtType === 'mousedown') {
-              stage.focus({ preventScroll: true });
-              refreshStageRectCache();
+              if (document.activeElement !== stage) {
+                stage.focus({ preventScroll: true });
+              }
+            } else if (evtType === 'pointerup' || evtType === 'mouseup' || evtType === 'pointercancel') {
+              if (moveRafId) {
+                window.cancelAnimationFrame(moveRafId);
+                moveRafId = 0;
+              }
+              pendingMoveEvent = null;
             }
 
             if (Math.abs(currentScale - 1) < 0.005) {
@@ -728,50 +765,79 @@
         progressBox.classList.remove('visible');
       }
 
+      let runtimeAlreadyCached = false;
+      try {
+        runtimeAlreadyCached = localStorage.getItem('zidane_cjrt_cached') === '1';
+      } catch {
+        runtimeAlreadyCached = false;
+      }
+
       let rejectBootOnRuntimeError = null;
-      let restoreTelemetry = null;
+      let bootTelemetryActive = true;
       (function installTelemetry() {
         const origFetch = window.fetch;
         const origOpen = XMLHttpRequest.prototype.open;
 
         if (typeof origFetch === 'function') {
           window.fetch = function (input) {
-            const url = typeof input === 'string' ? input : input && input.url ? input.url : '';
-            if (url.includes('cj3.wasm')) {
-              setProgress(42, 'Mengunduh engine cj3.wasm (734 KB)...');
-            } else if (url.includes('25/lib/modules')) {
-              setProgress(90, 'Memuat pustaka OpenJDK 25...');
+            if (bootTelemetryActive) {
+              const url = typeof input === 'string' ? input : input && input.url ? input.url : '';
+              if (url.includes('cj3.wasm')) {
+                setProgress(
+                  42,
+                  runtimeAlreadyCached
+                    ? 'Memuat engine cj3.wasm dari cache lokal...'
+                    : 'Mengunduh engine cj3.wasm (734 KB)...'
+                );
+              } else if (url.includes('25/lib/modules')) {
+                setProgress(
+                  90,
+                  runtimeAlreadyCached
+                    ? 'Memuat pustaka OpenJDK 25 dari cache lokal...'
+                    : 'Memuat pustaka OpenJDK 25...'
+                );
+              }
             }
             return origFetch.apply(this, arguments);
           };
         }
 
         XMLHttpRequest.prototype.open = function (_method, url) {
-          if (typeof url === 'string' && url.includes('cj3n25.wasm')) {
-            setProgress(62, 'Mengunduh OpenJDK 25 native (3.2 MB)...');
+          if (bootTelemetryActive && typeof url === 'string' && url.includes('cj3n25.wasm')) {
+            setProgress(
+              62,
+              runtimeAlreadyCached
+                ? 'Memuat OpenJDK 25 native dari cache lokal...'
+                : 'Mengunduh OpenJDK 25 native (3.2 MB)...'
+            );
             this.addEventListener('progress', (ev) => {
+              if (!bootTelemetryActive) return;
               if (ev.lengthComputable && ev.total > 0) {
                 const pct = 62 + (ev.loaded / ev.total) * 26;
                 const mb = (ev.loaded / (1024 * 1024)).toFixed(1);
                 const tot = (ev.total / (1024 * 1024)).toFixed(1);
-                setProgress(pct, 'Mengunduh cj3n25.wasm (' + mb + '/' + tot + ' MB)');
+                setProgress(
+                  pct,
+                  (runtimeAlreadyCached ? 'Memuat cj3n25.wasm dari cache (' : 'Mengunduh cj3n25.wasm (') +
+                    mb +
+                    '/' +
+                    tot +
+                    ' MB)'
+                );
               }
             });
             this.addEventListener('load', () => {
-              setProgress(90, 'OpenJDK 25 WASM siap...');
+              if (bootTelemetryActive) {
+                setProgress(90, 'OpenJDK 25 WASM siap...');
+              }
             });
             this.addEventListener('error', () => {
               if (rejectBootOnRuntimeError) {
-                rejectBootOnRuntimeError(new Error('Gagal mengunduh cj3n25.wasm dari CDN.'));
+                rejectBootOnRuntimeError(new Error('Gagal memuat cj3n25.wasm.'));
               }
             });
           }
           return origOpen.apply(this, arguments);
-        };
-
-        restoreTelemetry = () => {
-          if (typeof origFetch === 'function') window.fetch = origFetch;
-          XMLHttpRequest.prototype.open = origOpen;
         };
 
         window.addEventListener('error', (ev) => {
@@ -804,24 +870,239 @@
         ]);
       }
 
-      async function detachLegacyServiceWorkers() {
-        if (!('serviceWorker' in navigator)) return false;
+      const RUNTIME_CACHE_NAME = 'zidane-cjrt-runtime-v5';
+      const CJRT_IDB_NAME = 'zidane-cjrt-idb-v5';
+      const CJRT_IDB_STORE = 'assets';
+      let idbFallbackInstalled = false;
+
+      function openCjrtIdb() {
+        return new Promise((resolve, reject) => {
+          if (!('indexedDB' in window)) {
+            reject(new Error('IndexedDB unavailable'));
+            return;
+          }
+          const req = indexedDB.open(CJRT_IDB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(CJRT_IDB_STORE)) {
+              db.createObjectStore(CJRT_IDB_STORE, { keyPath: 'key' });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error('IndexedDB error'));
+        });
+      }
+
+      async function idbGetRuntimeAsset(key) {
         try {
-          const hadController = Boolean(navigator.serviceWorker.controller);
+          const db = await withTimeout(openCjrtIdb(), 600, null);
+          if (!db) return null;
+          return await withTimeout(
+            new Promise((resolve) => {
+              const tx = db.transaction(CJRT_IDB_STORE, 'readonly');
+              const req = tx.objectStore(CJRT_IDB_STORE).get(key);
+              req.onsuccess = () => resolve(req.result || null);
+              req.onerror = () => resolve(null);
+            }),
+            600,
+            null
+          );
+        } catch {
+          return null;
+        }
+      }
+
+      async function idbPutRuntimeAsset(record) {
+        try {
+          const db = await withTimeout(openCjrtIdb(), 800, null);
+          if (!db) return;
+          const tx = db.transaction(CJRT_IDB_STORE, 'readwrite');
+          tx.objectStore(CJRT_IDB_STORE).put(record);
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+
+      function isCheerpJAssetUrl(url) {
+        return (
+          typeof url === 'string' &&
+          (url.startsWith('https://cjrtnc.leaningtech.com/5.0/') || url.includes('/cjrt/'))
+        );
+      }
+
+      // IndexedDB fallback cache if Service Worker controller is unavailable (e.g. private window)
+      function installIdbRuntimeFallback() {
+        if (idbFallbackInstalled) return;
+        idbFallbackInstalled = true;
+
+        const baseFetch = window.fetch;
+        if (typeof baseFetch === 'function') {
+          window.fetch = async function (input, init) {
+            const url = typeof input === 'string' ? input : input && input.url ? input.url : '';
+            if (!isCheerpJAssetUrl(url)) {
+              return baseFetch.apply(this, arguments);
+            }
+            const method = (init && init.method) || (input && input.method) || 'GET';
+            if (method.toUpperCase() !== 'GET') {
+              return baseFetch.apply(this, arguments);
+            }
+            let rangeVal = '';
+            if (init && init.headers) {
+              if (init.headers instanceof Headers) {
+                rangeVal = init.headers.get('range') || '';
+              } else if (typeof init.headers === 'object') {
+                rangeVal = init.headers.Range || init.headers.range || '';
+              }
+            }
+            const cacheKey = url + '|r=' + rangeVal;
+            const hit = await idbGetRuntimeAsset(cacheKey);
+            if (hit && hit.bytes instanceof ArrayBuffer) {
+              const headers = new Headers(hit.headers || {});
+              return new Response(hit.bytes, {
+                status: hit.status || 200,
+                statusText: hit.status === 206 ? 'Partial Content' : 'OK',
+                headers,
+              });
+            }
+            const res = await baseFetch.apply(this, arguments);
+            if (res && (res.status === 200 || res.status === 206)) {
+              const clone = res.clone();
+              clone
+                .arrayBuffer()
+                .then((buf) => {
+                  const headerEntries = {};
+                  clone.headers.forEach((v, k) => {
+                    headerEntries[k] = v;
+                  });
+                  return idbPutRuntimeAsset({
+                    key: cacheKey,
+                    status: clone.status,
+                    headers: headerEntries,
+                    bytes: buf,
+                    savedAt: Date.now(),
+                  });
+                })
+                .catch(() => {});
+            }
+            return res;
+          };
+        }
+
+        const origOpen = XMLHttpRequest.prototype.open;
+        const origSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function (method, url) {
+          this.__cjrtMethod = typeof method === 'string' ? method.toUpperCase() : 'GET';
+          this.__cjrtUrl = typeof url === 'string' ? url : '';
+          return origOpen.apply(this, arguments);
+        };
+        XMLHttpRequest.prototype.send = function () {
+          const url = this.__cjrtUrl;
+          if (this.__cjrtMethod !== 'GET' || !isCheerpJAssetUrl(url)) {
+            return origSend.apply(this, arguments);
+          }
+          const xhr = this;
+          const cacheKey = url + '|r=';
+          idbGetRuntimeAsset(cacheKey).then((hit) => {
+            if (hit && hit.bytes instanceof ArrayBuffer) {
+              const buf = hit.bytes;
+              try {
+                Object.defineProperty(xhr, 'readyState', { configurable: true, get: () => 4 });
+                Object.defineProperty(xhr, 'status', { configurable: true, get: () => 200 });
+                Object.defineProperty(xhr, 'statusText', { configurable: true, get: () => 'OK' });
+                Object.defineProperty(xhr, 'response', {
+                  configurable: true,
+                  get: () => (xhr.responseType === 'arraybuffer' ? buf : buf),
+                });
+              } catch {
+                // fallback to network if XHR props cannot be defined
+                origSend.call(xhr);
+                return;
+              }
+              setTimeout(() => {
+                try {
+                  xhr.dispatchEvent(
+                    new ProgressEvent('progress', {
+                      lengthComputable: true,
+                      loaded: buf.byteLength,
+                      total: buf.byteLength,
+                    })
+                  );
+                } catch {
+                  // ignore
+                }
+                xhr.dispatchEvent(new Event('readystatechange'));
+                xhr.dispatchEvent(new Event('load'));
+              }, 0);
+              return;
+            }
+            xhr.addEventListener('load', () => {
+              if (xhr.status === 200 && xhr.response instanceof ArrayBuffer) {
+                idbPutRuntimeAsset({
+                  key: cacheKey,
+                  status: 200,
+                  headers: { 'content-type': 'application/wasm' },
+                  bytes: xhr.response.slice(0),
+                  savedAt: Date.now(),
+                });
+              }
+            });
+            origSend.call(xhr);
+          });
+        };
+      }
+
+      async function prepareRuntimeServiceWorker() {
+        if (!('serviceWorker' in navigator)) {
+          installIdbRuntimeFallback();
+          return false;
+        }
+        try {
           const regs = await withTimeout(navigator.serviceWorker.getRegistrations(), 800, []);
-          await withTimeout(Promise.all(regs.map((r) => r.unregister())), 800, null);
+          await withTimeout(
+            Promise.all(
+              regs
+                .filter((r) => {
+                  const scriptUrl =
+                    (r.active && r.active.scriptURL) ||
+                    (r.waiting && r.waiting.scriptURL) ||
+                    (r.installing && r.installing.scriptURL) ||
+                    '';
+                  return scriptUrl.includes('jar-cache-sw.js');
+                })
+                .map((r) => r.unregister())
+            ),
+            800,
+            null
+          );
           if ('caches' in window) {
             caches.delete('zidane-jar-runtime-v1').catch(() => {});
           }
-          if (hadController && params.get('swcleared') !== '1') {
-            const cleanUrl = new URL(window.location.href);
-            cleanUrl.searchParams.set('swcleared', '1');
-            window.location.replace(cleanUrl.toString());
+
+          await withTimeout(
+            navigator.serviceWorker.register('/cjrt-sw.js', { scope: '/cheerpj-runner.html' }),
+            1200,
+            null
+          );
+
+          if (!navigator.serviceWorker.controller) {
+            await new Promise((resolve) => {
+              const timer = window.setTimeout(resolve, 1500);
+              const onCtrl = () => {
+                window.clearTimeout(timer);
+                navigator.serviceWorker.removeEventListener('controllerchange', onCtrl);
+                resolve();
+              };
+              navigator.serviceWorker.addEventListener('controllerchange', onCtrl);
+            });
+          }
+
+          if (navigator.serviceWorker.controller) {
             return true;
           }
         } catch {
-          // ignore
+          // ignore and use IDB fallback
         }
+        installIdbRuntimeFallback();
         return false;
       }
 
@@ -891,23 +1172,51 @@
         }
       }
 
+      async function hasCachedRuntime() {
+        if ('caches' in window) {
+          try {
+            const cache = await caches.open(RUNTIME_CACHE_NAME);
+            const keys = await cache.keys();
+            if (keys.length >= 4) return true;
+          } catch {
+            // ignore
+          }
+        }
+        const idbWasm = await idbGetRuntimeAsset('https://cjrtnc.leaningtech.com/5.0/cj3n25.wasm|r=');
+        return Boolean(idbWasm) || runtimeAlreadyCached;
+      }
+
       async function checkLocalCacheStatus() {
-        const cached = await idbGetJar(cacheKey);
-        if (cached) {
+        const [cached, hasRuntime] = await Promise.all([idbGetJar(cacheKey), hasCachedRuntime()]);
+        runtimeAlreadyCached = hasRuntime;
+        if (cached && hasRuntime) {
           cacheBadge.textContent =
-            'Tersimpan di browser lokal (' + (cached.byteLength / 1024).toFixed(1) + ' KB) · Siap dimainkan';
-          startBtn.textContent = 'Mainkan dari Cache Lokal (Java 25)';
+            'Game (' +
+            (cached.byteLength / 1024).toFixed(1) +
+            ' KB) & OpenJDK 25 tersimpan di browser · Tanpa unduh ulang';
+          startBtn.textContent = 'Mainkan dari Cache Lokal (Tanpa Unduh)';
           return true;
         }
-        cacheBadge.textContent = 'Siap dijalankan & disimpan otomatis ke browser lokal';
+        if (cached) {
+          cacheBadge.textContent =
+            'File .jar tersimpan (' +
+            (cached.byteLength / 1024).toFixed(1) +
+            ' KB) · Runtime OpenJDK 25 akan dicache saat jalan pertama kali';
+          startBtn.textContent = 'Mainkan & Simpan Runtime ke Browser';
+          return true;
+        }
+        cacheBadge.textContent = 'Game & OpenJDK 25 otomatis tersimpan di browser setelah dijalankan';
         return false;
       }
 
-      function loadScript(src, timeoutMs) {
+      function loadScript(src, timeoutMs, useCors) {
         return new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.src = src;
           script.async = true;
+          if (useCors) {
+            script.crossOrigin = 'anonymous';
+          }
           const timer = window.setTimeout(() => {
             script.remove();
             reject(new Error('Timeout memuat ' + src));
@@ -934,7 +1243,7 @@
 
         if (!window.__SPACE_SHOOTER_WEB_JAR_B64__ && !parentProvidedB64) {
           try {
-            await loadScript('/space-shooter-bundle.js', 12000);
+            await loadScript('/space-shooter-bundle.js', 12000, false);
           } catch {
             // fallback to direct .jar fetch below
           }
@@ -967,18 +1276,25 @@
 
       async function ensureCheerpJLoader() {
         if (typeof cheerpjInit === 'function') return;
-        setProgress(25, 'Menghubungkan ke CheerpJ 5.0 CDN...');
+        setProgress(
+          25,
+          runtimeAlreadyCached
+            ? 'Memuat CheerpJ 5.0 dari cache browser...'
+            : 'Menghubungkan ke CheerpJ 5.0 CDN...'
+        );
         try {
-          await loadScript('https://cjrtnc.leaningtech.com/5.0/loader.js', 20000);
+          await loadScript('https://cjrtnc.leaningtech.com/5.0/loader.js', 20000, true);
           if (typeof cheerpjInit === 'function') return;
         } catch {
           // fallback to local server proxy if CDN script blocked
         }
         setProgress(27, 'Mencoba jalur cadangan server...');
-        await loadScript('/cjrt/loader.js', 20000);
+        await loadScript('/cjrt/loader.js', 20000, false);
       }
 
       let booted = false;
+      const runtimeReadyPromise = prepareRuntimeServiceWorker();
+
       async function launchJar() {
         if (booted) return;
         booted = true;
@@ -986,16 +1302,23 @@
         startBtn.textContent = 'Menyiapkan...';
 
         try {
-          setProgress(5, 'Menyiapkan penyimpanan lokal...');
+          setProgress(5, 'Menyiapkan cache lokal browser...');
+          await runtimeReadyPromise;
           const [jarBytes] = await Promise.all([ensureJarBytes(), ensureCheerpJLoader()]);
 
           if (typeof cheerpjInit !== 'function') {
             throw new Error('Loader CheerpJ 5.0 tidak tersedia.');
           }
 
-          setProgress(32, 'Mengimpor modul cj3.js (783 KB)...');
-          statusText.textContent =
-            'Mengunduh komponen OpenJDK 25 WebAssembly langsung dari CDN CheerpJ (otomatis tersimpan di cache browser)...';
+          setProgress(
+            32,
+            runtimeAlreadyCached
+              ? 'Memuat modul cj3.js dari cache lokal...'
+              : 'Mengimpor modul cj3.js (783 KB)...'
+          );
+          statusText.textContent = runtimeAlreadyCached
+            ? 'Memuat OpenJDK 25 WebAssembly langsung dari cache lokal browser...'
+            : 'Mengunduh & menyimpan OpenJDK 25 WebAssembly ke browser agar pemakaian berikutnya tidak unduh ulang...';
 
           const runtimeErrorPromise = new Promise((_, reject) => {
             rejectBootOnRuntimeError = reject;
@@ -1028,7 +1351,7 @@
 
           await Promise.race([initPromise, runtimeErrorPromise, timeoutPromise]);
           rejectBootOnRuntimeError = null;
-          if (restoreTelemetry) restoreTelemetry();
+          bootTelemetryActive = false;
 
           setProgress(95, 'Membuka layar Nexus Space Invader...');
           cheerpjCreateDisplay(STAGE_W, STAGE_H, stage);
@@ -1043,16 +1366,19 @@
           overlay.classList.add('hidden');
           fitStage();
           refreshAudioPrompt();
-          cacheBadge.textContent = 'Tersimpan di browser lokal';
+          cacheBadge.textContent = 'Game & OpenJDK 25 tersimpan di browser lokal';
 
           try {
             localStorage.setItem('zidane_jar_cached', '1');
+            localStorage.setItem('zidane_cjrt_cached', '1');
           } catch {
             // ignore
           }
-          window.parent?.postMessage({ type: 'jar-cached', jarPath }, '*');
+          window.parent?.postMessage({ type: 'jar-cached', jarPath, runtimeCached: true }, '*');
 
-          stage.focus({ preventScroll: true });
+          if (document.activeElement !== stage) {
+            stage.focus({ preventScroll: true });
+          }
           const MAIN_CLASS = 'com.zidandev.spaceshootergame.SpaceShooterGame';
           const exitCode =
             typeof cheerpjRunMain === 'function'
@@ -1067,6 +1393,7 @@
           }
         } catch (err) {
           rejectBootOnRuntimeError = null;
+          bootTelemetryActive = false;
           booted = false;
           startBtn.disabled = false;
           startBtn.textContent = 'Coba Lagi';
@@ -1076,8 +1403,7 @@
         }
       }
 
-      detachLegacyServiceWorkers().then((reloading) => {
-        if (reloading) return;
+      runtimeReadyPromise.then(() => {
         checkLocalCacheStatus();
         startBtn.addEventListener('click', () => {
           ensureSoundAudio();

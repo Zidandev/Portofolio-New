@@ -102,6 +102,11 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.sendFile(path.join(publicDir, 'jar-cache-sw.js'));
   });
+  app.get('/cjrt-sw.js', (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    res.sendFile(path.join(publicDir, 'cjrt-sw.js'));
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

@@ -21,7 +21,10 @@ const JAR_WEB_URL = '/games/SpaceShooterGame-web.jar';
 
 function readCachedFlag(): boolean {
   try {
-    return localStorage.getItem('zidane_jar_cached') === '1';
+    return (
+      localStorage.getItem('zidane_jar_cached') === '1' &&
+      localStorage.getItem('zidane_cjrt_cached') === '1'
+    );
   } catch {
     return false;
   }
@@ -139,11 +142,30 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
     async function checkCache() {
       const hitWeb = await getJarFromIndexedDb(`${JAR_WEB_URL}?v=25-audio`);
       const hitOrig = await getJarFromIndexedDb(JAR_ORIGINAL_URL);
-      if (active && (hitWeb || hitOrig || readCachedFlag())) {
+      let hitRuntime = readCachedFlag();
+      if (!hitRuntime && 'caches' in window) {
+        try {
+          const cache = await caches.open('zidane-cjrt-runtime-v5');
+          const keys = await cache.keys();
+          if (keys.length >= 4) hitRuntime = true;
+        } catch {
+          // ignore
+        }
+      }
+      if (active && (hitRuntime || ((hitWeb || hitOrig) && readCachedFlag()))) {
         setIsJarCached(true);
       }
     }
     checkCache();
+
+    // Silently pre-install scoped Service Worker for /cheerpj-runner.html only (never touches '/')
+    const preRegisterTimer = window.setTimeout(() => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .register('/cjrt-sw.js', { scope: '/cheerpj-runner.html' })
+          .catch(() => {});
+      }
+    }, 800);
 
     const onMessage = (e: MessageEvent) => {
       if (e.data && e.data.type === 'jar-cached') {
@@ -153,6 +175,7 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
     window.addEventListener('message', onMessage);
     return () => {
       active = false;
+      window.clearTimeout(preRegisterTimer);
       window.removeEventListener('message', onMessage);
     };
   }, []);
@@ -370,7 +393,9 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
               <span>CheerpJ WebAssembly JVM</span>
               <span aria-hidden="true">·</span>
               <span>
-                {isJarCached ? 'Tersimpan di browser lokal' : 'Belum diunduh ke browser'}
+                {isJarCached
+                  ? 'Game & OpenJDK 25 tersimpan di browser'
+                  : 'Otomatis tersimpan di browser saat dijalankan'}
               </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#F6F3EA]">
