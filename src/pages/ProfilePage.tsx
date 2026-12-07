@@ -36,32 +36,38 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ isHorror, onTriggerEas
     };
   }, []);
 
+  const verifyAttemptNow = async (rawAttempt: string) => {
+    const candidate = rawAttempt.trim();
+    if (candidate.length < 2) return;
+    try {
+      const res = await fetch('/api/abyss/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ attempt: candidate }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { unlocked?: boolean; echoToken?: string };
+      if (data.unlocked) {
+        setSecretInput('');
+        onTriggerEasterEgg(data.echoToken);
+      }
+    } catch {
+      // silent fail
+    }
+  };
+
   // Disguised handler on "Mempelajari Bahasa Asing" — verified strictly on server (/api/abyss/verify)
   const handleSecretChange = (value: string) => {
-    const trimmed = value.slice(-32);
-    setSecretInput(trimmed);
+    const clipped = value.slice(-64);
+    setSecretInput(clipped);
 
     if (verifyTimerRef.current !== null) {
       window.clearTimeout(verifyTimerRef.current);
     }
-    if (trimmed.length < 6) return;
+    if (clipped.trim().length < 2) return;
 
-    verifyTimerRef.current = window.setTimeout(async () => {
-      try {
-        const res = await fetch('/api/abyss/verify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ attempt: trimmed }),
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as { unlocked?: boolean; echoToken?: string };
-        if (data.unlocked) {
-          setSecretInput('');
-          onTriggerEasterEgg(data.echoToken);
-        }
-      } catch {
-        // silent fail
-      }
+    verifyTimerRef.current = window.setTimeout(() => {
+      void verifyAttemptNow(clipped);
     }, 240);
   };
 
@@ -247,6 +253,17 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ isHorror, onTriggerEas
                       value={secretInput}
                       onPointerDown={() => soundManager.playUntunedPianoSlam()}
                       onChange={(e) => handleSecretChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          if (verifyTimerRef.current !== null) {
+                            window.clearTimeout(verifyTimerRef.current);
+                          }
+                          void verifyAttemptNow(secretInput);
+                        } else if (e.key === 'Escape') {
+                          setSecretInput('');
+                        }
+                      }}
+                      onBlur={() => setSecretInput('')}
                       aria-label="Mempelajari Bahasa Asing"
                       autoComplete="off"
                       spellCheck={false}

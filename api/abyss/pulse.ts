@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getAbyssPulse } from '../../server/abyssService';
+import { getAbyssPulse } from '../../server/abyssService.js';
 
 export default function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'GET') {

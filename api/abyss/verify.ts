@@ -3,7 +3,7 @@ import {
   extractClientIp,
   readJsonBodySafe,
   verifyAbyssAttempt,
-} from '../../server/abyssService';
+} from '../../server/abyssService.js';
 
 export default async function handler(
   req: IncomingMessage & { body?: unknown },

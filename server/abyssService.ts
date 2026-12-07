@@ -6,7 +6,7 @@ const CANONICAL_DIGEST_HEX = 'aec3dd552c8b705d94541cc5389c5c44fb3167803db167341b
 const XOR_MASK = 0x5a;
 const DEFAULT_OBFUSCATED_B64 = 'a29jbW9pbmxiaG1vYw==';
 
-const MORSE_DIGITS: Record<string, string> = {
+const MORSE_CHARS: Record<string, string> = {
   '0': '-----',
   '1': '.----',
   '2': '..---',
@@ -17,6 +17,32 @@ const MORSE_DIGITS: Record<string, string> = {
   '7': '--...',
   '8': '---..',
   '9': '----.',
+  A: '.-',
+  B: '-...',
+  C: '-.-.',
+  D: '-..',
+  E: '.',
+  F: '..-.',
+  G: '--.',
+  H: '....',
+  I: '..',
+  J: '.---',
+  K: '-.-',
+  L: '.-..',
+  M: '--',
+  N: '-.',
+  O: '---',
+  P: '.--.',
+  Q: '--.-',
+  R: '.-.',
+  S: '...',
+  T: '-',
+  U: '..-',
+  V: '...-',
+  W: '.--',
+  X: '-..-',
+  Y: '-.--',
+  Z: '--..',
 };
 
 export interface AbyssPulseResponse {
@@ -35,9 +61,32 @@ export interface AbyssVerifyResponse {
 
 const verifyWindowMap = new Map<string, { count: number; resetAt: number }>();
 
+function readConfiguredEasterEggCode(): string {
+  const candidates = [
+    process.env.EASTER_EGG_CODE,
+    process.env.ABYSS_CODE,
+    process.env.EASTER_EGG_SECRET,
+    process.env.VITE_EASTER_EGG_CODE,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    let cleaned = candidate.trim();
+    if (
+      (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'"))
+    ) {
+      cleaned = cleaned.slice(1, -1).trim();
+    }
+    if (cleaned.length > 0 && cleaned.length <= 64) {
+      return cleaned;
+    }
+  }
+  return '';
+}
+
 function resolveServerCodeDigits(): string {
-  const envCode = (process.env.EASTER_EGG_CODE || '').trim();
-  if (/^\d{6,32}$/.test(envCode)) {
+  const envCode = readConfiguredEasterEggCode();
+  if (envCode.length > 0) {
     return envCode;
   }
   const raw = Buffer.from(DEFAULT_OBFUSCATED_B64, 'base64');
@@ -48,15 +97,23 @@ function sha256Buf(val: string): Buffer {
   return crypto.createHash('sha256').update(`${ABYSS_SALT}:${val}`).digest();
 }
 
-function encodeBinaryChunk(digits: string): string {
-  return digits
+function encodeBinaryChunk(code: string): string {
+  return code
     .split('')
-    .map((d) => Number(d).toString(2).padStart(4, '0'))
+    .map((ch) => {
+      if (/^\d$/.test(ch)) {
+        return Number(ch).toString(2).padStart(4, '0');
+      }
+      return ch.charCodeAt(0).toString(2).padStart(8, '0');
+    })
     .join(' ');
 }
 
-function encodeMorseTokens(digits: string): string[] {
-  return digits.split('').map((d) => MORSE_DIGITS[d] || '.....');
+function encodeMorseTokens(code: string): string[] {
+  return code
+    .toUpperCase()
+    .split('')
+    .map((ch) => MORSE_CHARS[ch] || '.-.-.-');
 }
 
 export function extractClientIp(req: IncomingMessage & { ip?: string }): string {
@@ -73,32 +130,43 @@ export function extractClientIp(req: IncomingMessage & { ip?: string }): string 
 export async function readJsonBodySafe(
   req: IncomingMessage & { body?: unknown }
 ): Promise<Record<string, unknown> | null> {
-  if (req.body && typeof req.body === 'object') {
-    return req.body as Record<string, unknown>;
-  }
-  if (typeof req.body === 'string') {
+  const parseJsonText = (rawText: string): Record<string, unknown> | null => {
     try {
-      const parsed = JSON.parse(req.body);
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      const parsed = JSON.parse(rawText);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
     } catch {
       return null;
     }
+  };
+
+  if (Buffer.isBuffer(req.body)) {
+    return parseJsonText(req.body.toString('utf8'));
+  }
+  if (req.body instanceof Uint8Array) {
+    return parseJsonText(Buffer.from(req.body).toString('utf8'));
+  }
+  if (typeof req.body === 'string') {
+    return parseJsonText(req.body);
+  }
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+    return req.body as Record<string, unknown>;
   }
 
-  let totalBytes = 0;
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    totalBytes += buf.byteLength;
-    if (totalBytes > 4096) {
-      return null;
-    }
-    chunks.push(buf);
-  }
-  if (chunks.length === 0) return null;
   try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    let totalBytes = 0;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes > 4096) {
+        return null;
+      }
+      chunks.push(buf);
+    }
+    if (chunks.length === 0) return null;
+    return parseJsonText(Buffer.concat(chunks).toString('utf8'));
   } catch {
     return null;
   }
@@ -121,9 +189,10 @@ export function verifyAbyssAttempt(rawInput: unknown, clientIp: string): AbyssVe
     return { status: 200, body: { unlocked: false } };
   }
 
+  const configuredCode = readConfiguredEasterEggCode();
   const expectedHex =
-    process.env.EASTER_EGG_CODE && process.env.EASTER_EGG_CODE.trim().length > 0
-      ? sha256Buf(process.env.EASTER_EGG_CODE.trim()).toString('hex')
+    configuredCode.length > 0
+      ? sha256Buf(configuredCode).toString('hex')
       : CANONICAL_DIGEST_HEX;
 
   const candidateBuf = sha256Buf(rawAttempt);
