@@ -45,7 +45,7 @@
         transform: translate3d(0, 0, 0) scale(1);
         will-change: transform;
         backface-visibility: hidden;
-        contain: strict;
+        contain: layout style size;
         position: relative;
         background: #050507;
         border: 1px solid rgba(245, 196, 81, 0.24);
@@ -285,26 +285,6 @@
           } catch {
             // ignore synthetic pointer mismatch
           }
-        };
-      }
-
-      // Hint Chromium for low-latency desynchronized 2D canvas presentation when CheerpJ requests { alpha: false }
-      if (typeof HTMLCanvasElement !== 'undefined' && HTMLCanvasElement.prototype.getContext) {
-        const origGetContext = HTMLCanvasElement.prototype.getContext;
-        HTMLCanvasElement.prototype.getContext = function (type, attrs) {
-          if (type === '2d' && attrs && typeof attrs === 'object' && attrs.alpha === false) {
-            try {
-              const ctx = origGetContext.call(
-                this,
-                type,
-                Object.assign({}, attrs, { desynchronized: true })
-              );
-              if (ctx) return ctx;
-            } catch {
-              // fallback to standard options
-            }
-          }
-          return origGetContext.apply(this, arguments);
         };
       }
 
@@ -774,6 +754,7 @@
 
       let rejectBootOnRuntimeError = null;
       let bootTelemetryActive = true;
+      let restoreTelemetry = null;
       (function installTelemetry() {
         const origFetch = window.fetch;
         const origOpen = XMLHttpRequest.prototype.open;
@@ -838,6 +819,14 @@
             });
           }
           return origOpen.apply(this, arguments);
+        };
+
+        restoreTelemetry = () => {
+          bootTelemetryActive = false;
+          if (!idbFallbackInstalled) {
+            if (typeof origFetch === 'function') window.fetch = origFetch;
+            XMLHttpRequest.prototype.open = origOpen;
+          }
         };
 
         window.addEventListener('error', (ev) => {
@@ -1351,7 +1340,7 @@
 
           await Promise.race([initPromise, runtimeErrorPromise, timeoutPromise]);
           rejectBootOnRuntimeError = null;
-          bootTelemetryActive = false;
+          if (restoreTelemetry) restoreTelemetry();
 
           setProgress(95, 'Membuka layar Nexus Space Invader...');
           cheerpjCreateDisplay(STAGE_W, STAGE_H, stage);
