@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Award, Check, Download, ExternalLink, Maximize2, Play, X } from 'lucide-react';
 import { LiveWebFrame } from '../components/LiveWebFrame';
 import { MangaImageFrame } from '../components/MangaImageFrame';
@@ -127,6 +127,7 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const [downloadedBytes, setDownloadedBytes] = useState(0);
   const [isJarCached, setIsJarCached] = useState(() => readCachedFlag());
+  const gameTabRef = useRef<Window | null>(null);
 
   const visibleProjects =
     filter === 'Semua'
@@ -168,8 +169,18 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
     }, 800);
 
     const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
       if (e.data && e.data.type === 'jar-cached') {
         setIsJarCached(true);
+      } else if (e.data && e.data.type === 'game-exited') {
+        if (gameTabRef.current && !gameTabRef.current.closed) {
+          try {
+            gameTabRef.current.close();
+          } catch {
+            // ignore if browser restricts closing
+          }
+        }
+        gameTabRef.current = null;
       }
     };
     window.addEventListener('message', onMessage);
@@ -413,7 +424,21 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
             <a
               href={`/cheerpj-runner.html?jar=${JAR_WEB_URL}&autostart=1`}
               target="_blank"
-              rel="noopener noreferrer"
+              onClick={(e) => {
+                const win = window.open(
+                  `/cheerpj-runner.html?jar=${JAR_WEB_URL}&autostart=1`,
+                  '_blank'
+                );
+                if (win) {
+                  e.preventDefault();
+                  gameTabRef.current = win;
+                  try {
+                    win.focus();
+                  } catch {
+                    // ignore
+                  }
+                }
+              }}
               className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 isHorror
                   ? 'bg-red-700 text-white hover:bg-red-600'

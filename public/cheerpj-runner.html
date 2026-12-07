@@ -228,14 +228,22 @@
         <button type="button" class="btn-primary" id="start-btn">
           Jalankan Game (Java 25)
         </button>
+        <button type="button" class="btn-primary" id="close-tab-btn" style="display:none">
+          Tutup Tab Ini
+        </button>
+        <button type="button" class="btn-secondary" id="replay-btn" style="display:none">
+          Mainkan Lagi
+        </button>
         <a
           href="/cheerpj-runner.html?jar=/games/SpaceShooterGame-web.jar&amp;autostart=1"
           target="_blank"
-          rel="noopener noreferrer"
           class="btn-secondary"
           id="tab-link"
         >
           Buka di Tab Penuh
+        </a>
+        <a href="/#works" class="btn-secondary" id="back-link" style="display:none">
+          Kembali ke Portofolio
         </a>
       </div>
     </div>
@@ -258,15 +266,33 @@
       const progressLabel = document.getElementById('progress-label');
       const progressPct = document.getElementById('progress-pct');
       const startBtn = document.getElementById('start-btn');
+      const closeTabBtn = document.getElementById('close-tab-btn');
+      const replayBtn = document.getElementById('replay-btn');
       const tabLink = document.getElementById('tab-link');
+      const backLink = document.getElementById('back-link');
+      const overlayTitle = overlay.querySelector('.title');
       const audioUnlockBtn = document.getElementById('audio-unlock-btn');
 
       const params = new URLSearchParams(window.location.search);
       const jarPath = params.get('jar') || '/games/SpaceShooterGame-web.jar';
       const cacheKey = jarPath + CACHE_KEY_SUFFIX;
 
-      if (window.top === window.self && tabLink) {
-        tabLink.style.display = 'none';
+      if (tabLink) {
+        if (window.top === window.self) {
+          tabLink.style.display = 'none';
+        } else {
+          tabLink.addEventListener('click', (e) => {
+            const win = window.open(tabLink.href, '_blank');
+            if (win) {
+              e.preventDefault();
+              try {
+                win.focus();
+              } catch {
+                // ignore
+              }
+            }
+          });
+        }
       }
 
       let parentProvidedB64 = null;
@@ -1281,12 +1307,136 @@
         await loadScript('/cjrt/loader.js', 20000, false);
       }
 
+      let exitHandled = false;
+      let windowObserver = null;
+
+      function stopAllGameAudio() {
+        bgmState = 0;
+        syncBgmTimer();
+        audioUnlockBtn.classList.remove('visible');
+        if (soundCtx && typeof soundCtx.close === 'function' && soundCtx.state !== 'closed') {
+          soundCtx.close().catch(() => {});
+        }
+      }
+
+      if (closeTabBtn) {
+        closeTabBtn.addEventListener('click', () => {
+          try {
+            window.close();
+          } catch {
+            // ignore
+          }
+          window.setTimeout(() => {
+            if (!window.closed) {
+              if (window.history.length > 1) {
+                window.history.back();
+              } else {
+                window.location.href = '/#works';
+              }
+            }
+          }, 120);
+        });
+      }
+
+      if (replayBtn) {
+        replayBtn.addEventListener('click', () => {
+          window.location.reload();
+        });
+      }
+
+      function showExitFallbackOverlay() {
+        if (overlayTitle) {
+          overlayTitle.textContent = 'Nexus Space Invader — Selesai';
+        }
+        statusText.textContent =
+          'Game telah keluar. Jika browser menahan penutupan tab otomatis, gunakan tombol di bawah.';
+        cacheBadge.style.display = 'none';
+        resetProgress();
+        startBtn.style.display = 'none';
+        if (tabLink) tabLink.style.display = 'none';
+        if (closeTabBtn) {
+          closeTabBtn.style.display = window.top === window.self ? 'inline-flex' : 'none';
+        }
+        if (replayBtn) replayBtn.style.display = 'inline-flex';
+        if (backLink) backLink.style.display = 'inline-flex';
+        overlay.classList.remove('hidden');
+      }
+
+      function handleGameExited(exitCode) {
+        if (exitHandled) return;
+        exitHandled = true;
+        if (windowObserver) {
+          windowObserver.disconnect();
+          windowObserver = null;
+        }
+        stopAllGameAudio();
+
+        const targetOrigin = window.location.origin;
+        try {
+          if (window.opener && window.opener !== window) {
+            window.opener.postMessage({ type: 'game-exited', exitCode }, targetOrigin);
+          }
+        } catch {
+          // ignore cross-window error
+        }
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'game-exited', exitCode }, targetOrigin);
+          }
+        } catch {
+          // ignore
+        }
+
+        if (window.top === window.self) {
+          try {
+            window.close();
+          } catch {
+            // ignore
+          }
+          window.setTimeout(() => {
+            if (!window.closed) {
+              showExitFallbackOverlay();
+            }
+          }, 260);
+        } else {
+          showExitFallbackOverlay();
+        }
+      }
+
+      function installWindowCloseObserver() {
+        if (!('MutationObserver' in window)) return;
+        let sawGameWindow = Boolean(stage.querySelector('.cjWindow'));
+        let closeDebounce = 0;
+        windowObserver = new MutationObserver(() => {
+          if (exitHandled) return;
+          const hasWindow = Boolean(stage.querySelector('.cjWindow'));
+          if (hasWindow) {
+            sawGameWindow = true;
+            if (closeDebounce) {
+              window.clearTimeout(closeDebounce);
+              closeDebounce = 0;
+            }
+            return;
+          }
+          if (sawGameWindow && overlay.classList.contains('hidden') && !closeDebounce) {
+            closeDebounce = window.setTimeout(() => {
+              closeDebounce = 0;
+              if (!exitHandled && !stage.querySelector('.cjWindow') && overlay.classList.contains('hidden')) {
+                handleGameExited(0);
+              }
+            }, 180);
+          }
+        });
+        windowObserver.observe(stage, { childList: true, subtree: true });
+      }
+
       let booted = false;
       const runtimeReadyPromise = prepareRuntimeServiceWorker();
 
       async function launchJar() {
         if (booted) return;
         booted = true;
+        exitHandled = false;
         startBtn.disabled = true;
         startBtn.textContent = 'Menyiapkan...';
 
@@ -1344,6 +1494,7 @@
 
           setProgress(95, 'Membuka layar Nexus Space Invader...');
           cheerpjCreateDisplay(STAGE_W, STAGE_H, stage);
+          installWindowCloseObserver();
 
           let runTarget = '/app' + jarPath;
           if (typeof cheerpOSAddStringFile === 'function') {
@@ -1363,7 +1514,17 @@
           } catch {
             // ignore
           }
-          window.parent?.postMessage({ type: 'jar-cached', jarPath, runtimeCached: true }, '*');
+          try {
+            const payload = { type: 'jar-cached', jarPath, runtimeCached: true };
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage(payload, window.location.origin);
+            }
+            if (window.opener && window.opener !== window) {
+              window.opener.postMessage(payload, window.location.origin);
+            }
+          } catch {
+            // ignore
+          }
 
           if (document.activeElement !== stage) {
             stage.focus({ preventScroll: true });
@@ -1380,10 +1541,25 @@
             overlay.classList.remove('hidden');
             throw new Error(consoleOut.trim().slice(0, 260) || 'JVM exited with code ' + exitCode);
           }
+
+          handleGameExited(typeof exitCode === 'number' ? exitCode : 0);
         } catch (err) {
+          if (
+            err &&
+            ((err.isExit === true && Number(err.code) === 0) ||
+              String(err && err.message ? err.message : err).includes('exited with code 0'))
+          ) {
+            handleGameExited(0);
+            return;
+          }
+          if (windowObserver) {
+            windowObserver.disconnect();
+            windowObserver = null;
+          }
           rejectBootOnRuntimeError = null;
           bootTelemetryActive = false;
           booted = false;
+          overlay.classList.remove('hidden');
           startBtn.disabled = false;
           startBtn.textContent = 'Coba Lagi';
           resetProgress();
