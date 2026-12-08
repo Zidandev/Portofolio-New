@@ -13,7 +13,7 @@ interface WorksPageProps {
   isHorror: boolean;
 }
 
-const CATEGORIES = ['Semua', 'Web Application', 'Indie & Retro Games', 'Penghargaan & Sertifikat'];
+const CATEGORIES = ['Semua', 'Web Application', 'Indie Game & Prototipe', 'Penghargaan & Sertifikat'];
 const DB_NAME = 'zidane-jar-cache-db';
 const STORE_NAME = 'jars';
 const JAR_ORIGINAL_URL = '/games/SpaceShooterGame-6.0.jar';
@@ -137,6 +137,7 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
         : PROJECTS.filter((p) => p.category === filter);
 
   const showAwards = filter === 'Semua' || filter === 'Penghargaan & Sertifikat';
+  const showGamePrototype = filter === 'Semua' || filter === 'Indie Game & Prototipe';
 
   useEffect(() => {
     let active = true;
@@ -394,7 +395,8 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
       )}
 
       {/* Playable Java (.jar) Prototype via CheerpJ WebAssembly (Launches in new tab) */}
-      <section className="liquid-glass-accent manga-panel rounded-2xl p-4 sm:p-8 space-y-5 sm:space-y-6">
+      {showGamePrototype && (
+        <section className="liquid-glass-accent manga-panel rounded-2xl p-4 sm:p-8 space-y-5 sm:space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#B8B1A2]">
@@ -501,7 +503,8 @@ export const WorksPage: React.FC<WorksPageProps> = ({ isHorror }) => {
             </div>
           </div>
         )}
-      </section>
+        </section>
+      )}
 
       {/* Lightbox Inspector Modal */}
       {lightboxItem && (

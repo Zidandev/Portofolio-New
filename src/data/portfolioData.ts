@@ -147,7 +147,7 @@ export const PROJECTS: ProjectItem[] = [
     id: 'itch-arcade',
     title: 'ZidanDev Itch.io',
     jpSubtitle: 'インディーゲーム公開所',
-    category: 'Indie & Retro Games',
+    category: 'Indie Game & Prototipe',
     year: 'Playable Builds',
     summary:
       'Laman resmi rilisan gim indie buatan Zidane termasuk Space Shot, That’s Trash, Game Pilah Sampah 3D, Snake Snike, dan 2d Frits yang bisa langsung dimainkan maupun diunduh.',
